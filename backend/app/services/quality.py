@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services.evidence import evidence_count, evidence_for_report
 from app.store import store
 
 
@@ -38,7 +39,10 @@ class QualityService(BaseModuleService):
         anomaly_rate = round(total_failed / total_checked * 100, 2) if total_checked > 0 else 0
 
         all_tasks = store.rows("task")
-        anomaly_records = store.rows("anomaly")
+        # 已归档的失败证据仍计入质量统计，归档台账与活动台账通过统一查册去重。
+        anomaly_records: list[dict[str, Any]] = []
+        for rpt in all_reports:
+            anomaly_records.extend(evidence_for_report(rpt.get("id")))
         quarantine_records = [
             r for r in store.rows("quarantine") if r.get("status") == "已确认"
         ]
@@ -65,10 +69,8 @@ class QualityService(BaseModuleService):
         failed = int(report.get("异常行数", "0"))
         pass_rate = round(passed / total * 100, 2) if total > 0 else 0
         anomaly_rate = round(failed / total * 100, 2) if total > 0 else 0
-        anomalies = [
-            a for a in store.rows("anomaly")
-            if str(a.get("报告编号")) == str(report_id)
-        ]
+        # 在线副本释放后仍可从归档台账取得该报告的失败证据，报告统计不中断。
+        anomalies = evidence_for_report(report_id)
         return {
             "report": report,
             "total": total,
@@ -76,6 +78,7 @@ class QualityService(BaseModuleService):
             "failed": failed,
             "pass_rate": pass_rate,
             "anomaly_rate": anomaly_rate,
-            "anomaly_count": len(anomalies),
+            "anomaly_count": evidence_count(report_id),
+            "anomalies": anomalies,
             "found": True,
         }

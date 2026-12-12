@@ -30,10 +30,15 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
+    def _ensure_module(self, db, module):
+        """种子之外的业务模块（如归档台账）首次写入时自动建空表行。"""
+        db.execute("INSERT OR IGNORE INTO modules VALUES (?,?)", (module, "[]"))
+
     @contextmanager
     def edit(self, module):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            self._ensure_module(db, module)
             records = self.read(db, module)
             token = self.active.set((db, module, records))
             try:
@@ -44,6 +49,29 @@ class Store:
                 )
             finally:
                 self.active.reset(token)
+
+    @contextmanager
+    def edit_many(self, modules):
+        """跨模块事务：同一连接内依次提交多个模块，任一失败整体回滚。"""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            snapshots = {}
+            tokens = []
+            for module in modules:
+                self._ensure_module(db, module)
+                records = self.read(db, module)
+                snapshots[module] = records
+                tokens.append(self.active.set((db, module, records)))
+            try:
+                yield snapshots
+                for module, records in snapshots.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(records, ensure_ascii=False), module),
+                    )
+            finally:
+                for token in reversed(tokens):
+                    self.active.reset(token)
 
     @staticmethod
     def read(db, module):

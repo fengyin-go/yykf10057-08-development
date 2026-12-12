@@ -198,7 +198,12 @@ def pipeline_overview() -> ActionResult:
     """管道全貌：所有模块的概览状态，包括任务、报告、异常、隔离的汇总。"""
     tasks = service_for("task").list_entries(size=200)[0]
     reports = service_for("report").list_entries(size=200)[0]
-    anomalies = service_for("anomaly").list_entries(size=200)[0]
+    # 异常量走活动+归档统一查册，转档后的失败证据不丢、共存期不重复计。
+    from app.services.evidence import evidence_count, evidence_for_report
+
+    anomalies = []
+    for rpt in reports:
+        anomalies.extend(evidence_for_report(rpt.get("id")))
     quarantines = service_for("quarantine").list_quarantined()
     retries = service_for("retry").list_entries(size=200)[0]
     rulesets = service_for("ruleset").list_entries(size=200)[0]
@@ -209,7 +214,7 @@ def pipeline_overview() -> ActionResult:
             {"stage": "claim", "entity": "执行租约", "count": len(service_for("claim").list_entries(size=200)[0])},
             {"stage": "rule", "entity": "校验规则", "count": len(service_for("rule").list_entries(size=200)[0])},
             {"stage": "report", "entity": "校验报告", "count": len(reports)},
-            {"stage": "anomaly", "entity": "异常明细", "count": len(anomalies)},
+            {"stage": "anomaly", "entity": "异常明细", "count": sum(evidence_count(rpt.get("id")) for rpt in reports)},
             {"stage": "retry", "entity": "重试策略", "count": len(retries)},
             {"stage": "quarantine", "entity": "隔离队列", "count": len(quarantines)},
             {"stage": "progress", "entity": "执行进度", "count": len(service_for("progress").list_entries(size=200)[0])},
@@ -217,7 +222,7 @@ def pipeline_overview() -> ActionResult:
         ],
         "task_count": len(tasks),
         "report_count": len(reports),
-        "anomaly_count": len(anomalies),
+        "anomaly_count": sum(evidence_count(rpt.get("id")) for rpt in reports),
         "quarantine_count": len(quarantines),
         "ruleset_count": len(rulesets),
     }

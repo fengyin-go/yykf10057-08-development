@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services.evidence import evidence_count, evidence_for_report
 from app.store import store
 
 
@@ -26,13 +27,10 @@ class TaskService(BaseModuleService):
             return {"task_id": task_id, "found": False}
         claims = [r for r in store.rows("claim") if str(r.get("任务编号")) == str(task_id)]
         reports = [r for r in store.rows("report") if str(r.get("任务编号")) == str(task_id)]
-        anomalies = []
+        # 异常证据统一从活动台账+归档台账查册，转档/清理后复核结果仍与原报告对得上。
+        anomalies: list[dict[str, Any]] = []
         for rpt in reports:
-            rpt_id = rpt.get("id")
-            anomalies.extend(
-                a for a in store.rows("anomaly")
-                if str(a.get("报告编号")) == str(rpt_id)
-            )
+            anomalies.extend(evidence_for_report(rpt.get("id")))
         progress = next(
             (p for p in store.rows("progress") if str(p.get("任务编号")) == str(task_id)), None
         )
@@ -43,7 +41,7 @@ class TaskService(BaseModuleService):
             "task": entry,
             "claims": claims,
             "reports": reports,
-            "anomaly_count": len(anomalies),
+            "anomaly_count": sum(evidence_count(rpt.get("id")) for rpt in reports),
             "anomalies": anomalies,
             "progress": progress,
             "quarantines": quarantines,
